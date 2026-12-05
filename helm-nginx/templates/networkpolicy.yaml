@@ -1,18 +1,36 @@
-{{- if .Values.networkPolicy.enabled -}}
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "nginx.fullname" . }}
+{{/*
+=============================================================================
+networkpolicy.yaml — NetworkPolicy: firewall уровня кластера. Ограничивает,
+КТО может ходить к подам NGINX по сети. Применяется только если CNI-плагины
+кластера поддерживают NetworkPolicy (Calico, Cilium; flannel — нет).
+Создаётся при networkPolicy.enabled=true. Политика "белого списка": как
+только к поду применена любая Ingress-политика, ВЕСЬ остальной входящий
+трафик запрещён по умолчанию.
+=============================================================================
+*/}}
+{{- if .Values.networkPolicy.enabled -}}       # Gate: по умолчанию выключено.
+apiVersion: networking.k8s.io/v1               # Стабильный API сетевых политик.
+kind: NetworkPolicy                            # Ресурс-файрвол для группы подов.
+metadata:                                      # Метаданные.
+  name: {{ include "nginx.fullname" . }}       # Имя релиза.
   labels:
-    {{- include "nginx.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
+    {{- include "nginx.labels" . | nindent 4 }}   # Метки чарта.
+spec:                                          # Правила.
+  podSelector:                                 # НА КАКИЕ поды действует политика —
+    matchLabels:                               # находим их по selector-меткам чарта.
       {{- include "nginx.selectorLabels" . | nindent 6 }}
-  policyTypes:
-    - Ingress
-  ingress:
-    - ports:
-        - port: {{ .Values.containerPort }}
-          protocol: TCP
+  policyTypes:                                 # Типы применяемых правил.
+    - Ingress                                  # Только входящие. Указание ТОЛЬКО
+                                               # Ingress означает: исходящий трафик
+                                               # не ограничиваем вообще.
+  ingress:                                     # Разрешённые входящие правила.
+    - ports:                                   # Список портов/протоколов...
+        - port: {{ .Values.containerPort }}    # ...разрешаем HTTP порт nginx.
+          protocol: TCP                        # Только TCP.
+                                               # ПРИМЕЧАНИЕ: без from-секции этот
+                                               # порт открыт ДЛЯ ВСЕХ источников;
+                                               # for-demo достаточно. Для прод-безопасности
+                                               # сюда добавляют from.podSelector/namespaceSelector
+                                               # (например, только pod'ы ingress-nginx) или ipBlock.
+{{- /* Конец условия networkPolicy.enabled. */}}
 {{- end }}

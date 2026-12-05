@@ -1,31 +1,54 @@
-{{- if .Values.service.enabled -}}
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ include "nginx.fullname" . }}
+{{/*
+=============================================================================
+service.yaml — Service: стабильная внутренняя точка входа для подов NGINX.
+Поды в Kubernetes «эфемерны» (IP меняется при каждом пересоздании), поэтому
+клиенты обращаются к Service, а тот по selector находит все готовые реплики
+и балансирует трафик между ними (через kube-proxy/Endpoints).
+Шаблон рендерится только если service.enabled=true (по умолчанию включено).
+=============================================================================
+*/}}
+{{- if .Values.service.enabled -}}             # Условие: создаём Service или нет.
+apiVersion: v1                                 # Базовое ядро API Kubernetes.
+kind: Service                                  # Тип ресурса: сетевая абстракция над группой подов.
+metadata:                                      # Метаданные сервиса.
+  name: {{ include "nginx.fullname" . }}       # То же имя, что у Deployment — удобно:
+                                               # DNS внутри кластера: <имя>.<namespace>.svc.
   labels:
-    {{- include "nginx.labels" . | nindent 4 }}
+    {{- include "nginx.labels" . | nindent 4 }}   # Стандартный набор меток из helper.
   {{- if or .Values.service.annotations .Values.commonAnnotations }}
-  annotations:
+  annotations:                                 # Аннотации нужны cloud-провайдеру:
+                                               # через них задают internal/external LB,
+                                               # статику externalIP и т.п.
     {{- toYaml (mergeOverwrite (deepCopy .Values.service.annotations) .Values.commonAnnotations) | nindent 4 }}
+                                               # Слияние: сервисные аннотации поверх общих
+                                               # (общие не перетирают специфичные).
   {{- end }}
-spec:
-  type: {{ .Values.service.type }}
-  ports:
-    - port: {{ .Values.service.port }}
-      targetPort: {{ .Values.service.targetPort }}
-      protocol: TCP
-      name: http
+spec:                                          # Спецификация сервиса.
+  type: {{ .Values.service.type }}             # ClusterIP (только внутри кластера,
+                                               # по умолчанию) | NodePort (порт на каждом
+                                               # узле) | LoadBalancer (внешний LB облака).
+  ports:                                       # Список маппингов портов сервис -> под.
+    - port: {{ .Values.service.port }}         # Порт, по которому OTHER поды кластера
+                                               # обращаются к nginx (например 80).
+      targetPort: {{ .Values.service.targetPort }}  # Куда слать: имя порта контейнера
+                                               # ("http") или число. Имя надёжнее —
+                                               # изменится containerPort, править не надо.
+      protocol: TCP                            # Транспорт: HTTP работает по TCP.
+      name: http                               # Имя маппинга; обязательно, если портов
+                                               # несколько (на него ссылается Ingress/SvcMonitor).
       {{- if and (or (eq .Values.service.type "NodePort") (eq .Values.service.type "LoadBalancer")) .Values.service.nodePort }}
-      nodePort: {{ .Values.service.nodePort }}
-      {{- end }}
-  {{- with .Values.service.externalIPs }}
-  externalIPs:
+      nodePort: {{ .Values.service.nodePort }} # Зафиксировать порт на узлах (30000-32767).
+      {{- /* Имеет смысл только для NodePort/LB типов. */}}
+{{- end }}
+  {{- with .Values.service.externalIPs }}      # Прямые внешние IP, направленные в этот
+  externalIPs:                                 # сервис (bare-metal трюк без LoadBalancer).
     {{- toYaml . | nindent 4 }}
   {{- end }}
-  {{- with .Values.service.loadBalancerIP }}
-  loadBalancerIP: {{ . }}
-  {{- end }}
-  selector:
-    {{- include "nginx.selectorLabels" . | nindent 4 }}
+  {{- with .Values.service.loadBalancerIP }}   # Запрос СТАТИЧЕСКОГО внешнего IP для
+  loadBalancerIP: {{ . }}                      # типа LoadBalancer (поддерживается не
+  {{- /* всеми облаками; deprecated в новых версиях). */}}
+{{- end }}
+  selector:                                    # СВЯЗЬ сервиса с подами: любые поды с
+    {{- include "nginx.selectorLabels" . | nindent 4 }}   # этими метками попадают в балансировку.
+{{- /* Конец условия if service.enabled. */}}
 {{- end }}

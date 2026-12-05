@@ -1,29 +1,43 @@
 {{/*
 =============================================================================
 pvc.yaml — PersistentVolumeClaim: запрос постоянного диска для статики сайта
-(/usr/share/nginx/html). Создаётся только при persistence.enabled=true и если
-пользователь НЕ указал готовый existingClaim. Без StorageClass по умолчанию в
-кластере PVC останется Pending.
+(/usr/share/nginx/html). По умолчанию persistence.enabled=false и файл НИЧЕГО
+не рендерит — приложение остаётся полностью stateless. PVC включается только
+если пользователь явно захотел хранить контент между рестартами и НЕ указал
+готовый existingClaim. Без дефолтной StorageClass в кластере PVC зависнет
+в состоянии Pending.
 =============================================================================
 */}}
 {{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) -}}
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: {{ include "nginx.fullname" . }}-html
+                               # Создаём новый claim, ТОЛЬКО если включён
+                               # persistence И существующий claim не задан.
+apiVersion: v1                 # Core API.
+kind: PersistentVolumeClaim    # Просьба выделить хранилище динамически.
+metadata:                      # Метаданные.
+  name: {{ include "nginx.fullname" . }}-html   # <fullname>-html — Mounted
+                               # ReadWriteMany обычно недоступен, поэтому такой
+                               # диск подключают к ОДНОМУ поду (или используют
+                               # только для начального наполнения образа).
   labels:
-    {{- include "nginx.labels" . | nindent 4 }}
-  {{- with .Values.commonAnnotations }}
+    {{- include "nginx.labels" . | nindent 4 }}   # Метки чарта.
+  {{- with .Values.commonAnnotations }}           # Общие аннотации.
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-spec:
-  accessModes:
+spec:                                          # Параметры запрашиваемого тома.
+  accessModes:                                 # Режим доступа к диску.
     {{- toYaml .Values.persistence.accessModes | nindent 4 }}
+                               # ReadWriteOnce — один узел на запись (типично);
+                               # ReadOnlyMany — много читателей (подходит для статики);
+                               # ReadWriteMany — требуется NFS/CephFS/EFS.
   resources:
     requests:
-      storage: {{ .Values.persistence.size }}
+      storage: {{ .Values.persistence.size }}  # Запрашиваемый размер (напр. 1Gi).
+                               # Динамический провижинер создаст PV такого объёма.
   {{- if .Values.persistence.storageClass }}
   storageClassName: {{ .Values.persistence.storageClass | quote }}
+                               # Явный класс хранилища (gp3, fast-ssd...). Пусто =
+                               # дефолтная StorageClass кластера (если назначена).
   {{- end }}
+{{- /* Конец условия persistence. */}}
 {{- end }}

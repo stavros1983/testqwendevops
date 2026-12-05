@@ -1,41 +1,60 @@
-{{- if .Values.ingress.enabled -}}
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: {{ include "nginx.fullname" . }}
+{{/*
+=============================================================================
+ingress.yaml — Ingress: правило внешнего L7-доступа (HTTP/HTTPS) к нашему
+Service. Создаётся ТОЛЬКО при ingress.enabled=true. Нужен контроллер Ingress
+в кластере (ingress-nginx, Traefik...). Домен должен указывать (DNS A/CNAME)
+на IP балансировщика контроллера.
+=============================================================================
+*/}}
+{{- if .Values.ingress.enabled -}}             # Gate: по умолчанию выключено.
+apiVersion: networking.k8s.io/v1               # Актуальный стабильный API Ingress
+                                               # (старый extensions/v1beta1 удалён).
+kind: Ingress                                  # Маршрутизация по hostname+path.
+metadata:                                      # Метаданные.
+  name: {{ include "nginx.fullname" . }}       # То же имя, что у Release/Service.
   labels:
-    {{- include "nginx.labels" . | nindent 4 }}
+    {{- include "nginx.labels" . | nindent 4 }}   # Метки чарта.
   {{- if or .Values.ingress.annotations .Values.commonAnnotations }}
-  annotations:
+  annotations:                                 # Здесь живут специфичные директивы
+                                               # контроллера (rewrite, rate-limit) и
+                                               # подсказки cert-manager для TLS.
     {{- toYaml (mergeOverwrite (deepCopy .Values.ingress.annotations) .Values.commonAnnotations) | nindent 4 }}
   {{- end }}
-spec:
-  {{- with .Values.ingress.className }}
-  ingressClassName: {{ . }}
-  {{- end }}
-  {{- with .Values.ingress.tls }}
-  tls:
-    {{- range . }}
-    - hosts:
-        {{- range .hosts }}
-        - {{ . | quote }}
+spec:                                          # Спецификация маршрутизации.
+  {{- with .Values.ingress.className }}        # Какой контроллер обрабатывает нас
+  ingressClassName: {{ . }}                    # (nginx, traefik). Заменяет устаревшую
+  {{- /* аннотацию kubernetes.io/ingress.class. */}}
+{{- end }}
+  {{- with .Values.ingress.tls }}              # Блок TLS включается только если список
+  tls:                                         # tls непустой.
+    {{- range . }}                             # Для каждой записи TLS...
+    - hosts:                                   # ...хосты, для которых-serving сертификат:
+        {{- range .hosts }}                    # (обычно совпадают с ingress.hosts[].host)
+        - {{ . | quote }}                      # Кавычки на случай спецсимволов в домене.
         {{- end }}
-      secretName: {{ .secretName }}
+      secretName: {{ .secretName }}            # Имя Secret типа kubernetes.io/tls с
+                                               # cert+key. Можно создать руками или
+                                               # доверить cert-manager (Issuer-аннотациями).
     {{- end }}
   {{- end }}
-  rules:
-    {{- range .Values.ingress.hosts }}
-    - host: {{ .host | quote }}
-      http:
-        paths:
-          {{- range .paths }}
-          - path: {{ .path }}
-            pathType: {{ .pathType | default "Prefix" }}
-            backend:
-              service:
-                name: {{ include "nginx.fullname" $ }}
+  rules:                                       # Правила маршрутизации по хостам.
+    {{- range .Values.ingress.hosts }}         # Перебираем хосты из values.
+    - host: {{ .host | quote }}                # SNI/Host заголовок запроса. Пустая
+                                               # строка "" = правило без хоста (любой).
+      http:                                    # HTTP-маршруты этого хоста.
+        paths:                                 # Список путей (longest prefix match).
+          {{- range .paths }}                  # Перебираем пути хоста.
+          - path: {{ .path }}                  # Префикс пути, напр. "/".
+            pathType: {{ .pathType | default "Prefix" }}  # Prefix — подпуть,
+                                               # Exact — точное совпадение, ImplementationSpecific.
+            backend:                           # Куда отправлять совпавшие запросы.
+              service:                         # Всегда наш Service внутри релиза.
+                name: {{ include "nginx.fullname" $ }}   # "$" — корневой контекст
+                                         # (внутри range "." = элемент списка, а fullname
+                                         # helper нужен весь шаблон целиком).
                 port:
-                  number: {{ $.Values.service.port }}
+                  number: {{ $.Values.service.port }}    # Порт сервиса-получателя.
           {{- end }}
     {{- end }}
+{{- /* Конец условия ingress.enabled. */}}
 {{- end }}

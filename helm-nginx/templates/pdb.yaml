@@ -1,17 +1,31 @@
-{{- if .Values.podDisruptionBudget.enabled -}}
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: {{ include "nginx.fullname" . }}
+{{/*
+=============================================================================
+pdb.yaml — PodDisruptionBudget: защита от массового простоя при плановых
+действиях администратора (drain узла, обновление нод, cluster-autoscaler).
+НЕ влияет на случайные падения подов или RollingUpdate Deployment —
+только на добровольные вытеснения (eviction). Включается podDisruptionBudget.enabled.
+=============================================================================
+*/}}
+{{- if .Values.podDisruptionBudget.enabled -}} # Gate: создаём PDB или нет.
+apiVersion: policy/v1                          # Актуальный API (policy/v1beta1 удалён).
+kind: PodDisruptionBudget                      # Гарантия минимума доступных подов.
+metadata:                                      # Метаданные.
+  name: {{ include "nginx.fullname" . }}       # Имя совпадает с релизом.
   labels:
-    {{- include "nginx.labels" . | nindent 4 }}
-spec:
+    {{- include "nginx.labels" . | nindent 4 }}   # Метки чарта.
+spec:                                          # Бюджет disruptions.
   {{- if .Values.podDisruptionBudget.minAvailable }}
   minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+                               # Вариант 1: сколько подов ДОЛЖНО ОСТАВАТЬСЯ
+                               # живыми (число или "60%"). kubelet откажет в
+                               # eviction, если упадёт ниже порога.
   {{- else }}
   maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable | default 1 }}
+                               # Вариант 2 (по умолчанию): СКОЛЬКО можно потерять
+                               # сразу (обычно 1). Задан только один из двух —
+                               # одновременно оба запрещены API.
   {{- end }}
-  selector:
-    matchLabels:
-      {{- include "nginx.selectorLabels" . | nindent 6 }}
+  selector:                                    # Какие поды защищает — те же метки,
+    {{- include "nginx.selectorLabels" . | nindent 6 }}   # что у Deployment.
+{{- /* Конец условия pdb.enabled. */}}
 {{- end }}

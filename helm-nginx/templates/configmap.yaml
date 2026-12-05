@@ -1,40 +1,67 @@
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "nginx.fullname" . }}-config
+{{/*
+=============================================================================
+configmap.yaml — ConfigMap с конфигурацией NGINX. Хранит два файла:
+ 1) nginx.conf   — главный конфиг (глобальные настройки, events, http);
+ 2) default.conf — виртуальный хост (serverBlock из values.yaml).
+Deployment монтирует их в /etc/nginx/nginx.conf и /etc/nginx/conf.d/.
+Любое изменение здесь меняет checksum/config аннотацию пода -> поды
+автоматически перезапускаются при `helm upgrade`.
+
+ВАЖНО про комментарии внутри nginx.conf: они пишутся как обычные строки
+с отступом блока (6 пробелов + #) — это комментарии ЯЗЫКА NGINX, а не
+Helm/YAML; они попадут в конфиг внутрь пода и nginx их проигнорирует.
+Комментарии к YAML-структуре стоят справа (# ...) на уровне ключей data.
+=============================================================================
+*/}}
+apiVersion: v1                 # Core API: ConfigMap — это ресурс ядра кластера.
+kind: ConfigMap                # Тип: набор небинарных данных "ключ = файл".
+metadata:                      # Метаданные ресурса.
+  name: {{ include "nginx.fullname" . }}-config   # Имя = <fullname>-config, чтобы не
+                               # конфликтовало с Deployment/Service того же имени.
   labels:
-    {{- include "nginx.labels" . | nindent 4 }}
-  {{- with .Values.commonAnnotations }}
+    {{- include "nginx.labels" . | nindent 4 }}   # Стандартные метки чарта.
+  {{- with .Values.commonAnnotations }}           # Общие аннотации (если заданы).
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-data:
-  nginx.conf: |
-    worker_processes auto;
-    pid /tmp/nginx.pid;
-    error_log /var/log/nginx/error.log warn;
+data:                          # Ключи = имена файлов, значения = содержимое.
+  nginx.conf: |                # --- Файл главного конфига (| сохраняет переводы строк).
+      worker_processes auto;     # Число воркеров = числу CPU ядер узла автоматически.
+      pid /tmp/nginx.pid;        # Куда писать PID мастера. НЕ /var/run: контейнер
+                                 # работает без root, пишем в доступный /tmp.
+      error_log /var/log/nginx/error.log warn;   # Лог ошибок; уровень warn — только
+                                 # предупреждения и выше (не засоряется debug-строками).
 
-    events {
-      worker_connections 1024;
-    }
+      events {                   # Блок сетевых событий (модель epoll/kqueue).
+        worker_connections 1024; # Одновременных соединений на одного воркера.
+                                 # Потолок сервера ~ worker_processes * worker_connections.
+      }
 
-    http {
-      include /etc/nginx/mime.types;
-      default_type application/octet-stream;
+      http {                     # Блок HTTP: общие настройки для всех виртуальных хостов.
+        include /etc/nginx/mime.types;           # Таблица MIME по расширениям файлов.
+        default_type application/octet-stream;   # Тип для неизвестных расширений.
 
-      log_format main '$remote_addr - $remote_user [$time_local] "$request" '
-                      '$status $body_bytes_sent "$http_referer" '
-                      '"$http_user_agent"';
-      access_log /var/log/nginx/access.log main;
+        log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" '
+                        '"$http_user_agent"';    # Формат лога: IP, пользователь, время,
+                                 # запрос, код ответа, размер тела, referer, user-agent.
+        access_log /var/log/nginx/access.log main;  # Куда логировать по этому формату.
 
-      sendfile on;
-      tcp_nopush on;
-      keepalive_timeout 65;
-      server_tokens off;
-      gzip on;
-      gzip_types text/plain text/css application/json application/javascript;
+        sendfile on;             # Zero-copy отдача файлов через ядро (быстрее read/write).
+        tcp_nopush on;           # Отправлять полный заголовок+буфер одним пакетом.
+        keepalive_timeout 65;    # Сколько секунд держать открытым HTTP keep-alive соединение.
+        server_tokens off;       # Не показывать версию nginx в заголовках/страницах ошибок
+                                 # (гигиена безопасности: меньше информации для сканеров).
+        gzip on;                 # Сжатие ответов на лету.
+        gzip_types text/plain text/css application/json application/javascript;
+                                 # Какие MIME сжимать (html сжимается всегда по умолчанию).
 
-      include /etc/nginx/conf.d/*.conf;
-    }
+        # Подключить виртуальные хосты — сюда попадает смонтированный default.conf:
+        include /etc/nginx/conf.d/*.conf;
+      }
+  # --- Файл виртуального хоста. Содержимое берётся из values.yaml (serverBlock)
+  # и прогоняется через `tpl`: ВНУТРИ самого конфига тоже доступны переменные
+  # вида "{{ .Values.containerPort }}". Фильтр indent 4 сдвигает текст на уровень
+  # YAML-блока data.
   default.conf: |
 {{ tpl .Values.serverBlock . | indent 4 }}

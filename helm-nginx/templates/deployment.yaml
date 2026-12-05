@@ -1,116 +1,160 @@
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: {{ include "nginx.fullname" . }}
-  labels:
-    {{- include "nginx.labels" . | nindent 4 }}
-  {{- with .Values.commonAnnotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
+{{/*
+=============================================================================
+deployment.yaml — основной ресурс чарта: Deployment, который запускает поды
+NGINX. Описывает: сколько реплик держать (или делегировать HPA), какой образ,
+как обновляться без простоя, куда монтировать конфиг и как проверять
+живость контейнера. Это stateless-приложение: все данные (кэш, pid) живут
+в emptyDir и теряются при рестарте пода — это нормально для nginx.
+=============================================================================
+*/}}
+apiVersion: apps/v1            # API-версия группы apps. apps/v1 — единственный
+                               # актуальный вариант Deployment в современных кластерах.
+kind: Deployment               # Тип ресурса: управляет репликами подов с
+                               # автоматическим восстановлением и раскаткой обновлений.
+metadata:                      # Метаданные самого Deployment.
+  name: {{ include "nginx.fullname" . }}   # Имя из helper: <release>-nginx или
+                               # просто <release>, если имя релиза уже содержит "nginx".
+  labels:                      # Метки (labels) — по ним работают selector, HPA, мониторинг.
+    {{- include "nginx.labels" . | nindent 4 }}   # Общий набор меток из _helpers.tpl
+                               # (chart, version, managed-by + selector-метки).
+  {{- with .Values.commonAnnotations }}          # Если заданы общие аннотации —
+  annotations:                 # добавляем их ко всем ресурсам чарта.
+    {{- toYaml . | nindent 4 }}                  # toYaml превращает map в YAML-блок.
   {{- end }}
-spec:
-  {{- if not .Values.autoscaling.enabled }}
-  replicas: {{ .Values.replicaCount }}
-  {{- end }}
-  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
-  strategy:
-    {{- toYaml .Values.strategy | nindent 4 }}
-  selector:
-    matchLabels:
-      {{- include "nginx.selectorLabels" . | nindent 6 }}
-  template:
-    metadata:
+spec:                          # Спецификация Deployment — желаемое состояние.
+  {{- if not .Values.autoscaling.enabled }}      # replicas задаём ТОЛЬКО если HPA
+  replicas: {{ .Values.replicaCount }}           # выключен: иначе HPA и Deployment
+  {{- /* будут конфликтовать (HPA сам меняет число подов). */}}
+{{- end }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}  # Сколько старых ReplicaSet
+                               # хранить для `kubectl rollout undo` (по умолчанию 5).
+  strategy:                    # Стратегия обновления подающих конфигурацию/образ.
+    {{- toYaml .Values.strategy | nindent 4 }}   # По умолчанию RollingUpdate с
+                               # maxUnavailable: 0 и maxSurge: 1 — новый под стартует
+                               # до удаления старого, сервис не прерывается.
+  selector:                    # Как Deployment находит "свои" поды. НЕ меняется
+    matchLabels:               # после создания — должен совпадать с лейблами шаблона.
+      {{- include "nginx.selectorLabels" . | nindent 6 }}  # app.kubernetes.io/name + instance.
+  template:                    # Шаблон пода — то, из чего создаются все реплики.
+    metadata:                  # Метки/аннотации каждого пода.
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
+                               # Хитрость: SHA256 от содержимого ConfigMap попадает в
+                               # аннотацию пода. Изменили конфиг → изменился хеш →
+                               # шаблон пода стал другим → Kubernetes сам перезапустит
+                               # поды (ConfigMap сам по себе рестарта не вызывает!).
+        {{- with .Values.podAnnotations }}       # Пользовательские аннотации подов
+        {{- toYaml . | nindent 8 }}              # (например, prometheus.io/scrape).
         {{- end }}
-      labels:
+      labels:                  # ОБЯЗАТЕЛЬНО должны включать selectorLabels выше.
         {{- include "nginx.selectorLabels" . | nindent 8 }}
-        {{- with .Values.podLabels }}
+        {{- with .Values.podLabels }}            # Дополнительные пользовательские метки.
         {{- toYaml . | nindent 8 }}
         {{- end }}
-    spec:
+    spec:                      # Спецификация пода.
       serviceAccountName: {{ include "nginx.serviceAccountName" . }}
+                               # SA пода: наш созданный или "default". NGINX он почти
+                               # не нужен, но отдельный SA — принцип наименьших привилегий.
       automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
-      {{- with .Values.image.pullSecrets }}
-      imagePullSecrets:
+                               # false (по умолчанию) — в pod не монтируется токен API:
+                               # веб-серверу доступ к kube-apiserver не нужен, меньше поверхность атаки.
+      {{- with .Values.image.pullSecrets }}      # Секреты для скачивания образов из
+      imagePullSecrets:        # приватных registry (docker-registry type Secret).
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.priorityClassName }}
-      priorityClassName: {{ . }}
+      {{- with .Values.priorityClassName }}      # PriorityClass — важность пода при
+      priorityClassName: {{ . }}                 # нехватке ресурсов (вытеснение low-pod).
       {{- end }}
-      {{- with .Values.hostAliases }}
-      hostAliases:
+      {{- with .Values.hostAliases }}            # Статические записи в /etc/hosts пода
+      hostAliases:             # (ip + hostnames), если DNS недостаточно.
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      securityContext:
+      securityContext:         # Контекст безопасности УРОВНЯ ПОДА (для всех контейнеров).
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      containers:
-        - name: nginx
+                               # По умолчанию: runAsNonRoot + uid/gid 101 (пользователь
+                               # nginx в официальном образе) + seccomp RuntimeDefault.
+      containers:              # Список контейнеров. Здесь один — сам NGINX.
+        - name: nginx          # Имя контейнера (видно в kubectl describe/logs -c).
           image: {{ include "nginx.image" . | quote }}
+                               # Полный адрес образа из helper: учитывает
+                               # global.imageRegistry, repository и tag (или appVersion).
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          ports:
-            - name: http
-              containerPort: {{ .Values.containerPort }}
-              protocol: TCP
-          env:
+                               # IfNotPresent — не дёргать registry при каждом старте;
+                               # для тегов latest имеет смысл Always.
+          ports:               # Объявление портов (документация + именованные targetPort).
+            - name: http       #   имя порта — на него ссылается Service.targetPort.
+              containerPort: {{ .Values.containerPort }}  # порт, слушает nginx (8080 —
+              protocol: TCP    #   >1024, чтобы работать без root). Протокол TCP.
+          env:                 # Дополнительные переменные окружения из values.extraEnv.
             {{- toYaml .Values.extraEnv | nindent 12 }}
-          {{- with .Values.extraEnvFrom }}
-          envFrom:
+          {{- with .Values.extraEnvFrom }}       # Целые ConfigMap/Secret как переменные
+          envFrom:             # (envFrom вместо перечисления каждой).
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          volumeMounts:
-            - name: config
-              mountPath: /etc/nginx/nginx.conf
-              subPath: nginx.conf
+          volumeMounts:        # Куда контейнер монтирует тома, объявленные ниже.
+            - name: config     #   том из ConfigMap...
+              mountPath: /etc/nginx/nginx.conf   # ...точечно в главный конфиг nginx.
+              subPath: nginx.conf                # монтируем ОДНУ ключ-файлу, иначе
+                                                 # перетёрлись бы все файлы каталога.
+              readOnly: true                     # конфиг только для чтения.
+            - name: config     #   тот же ConfigMap целиком...
+              mountPath: /etc/nginx/conf.d       # ...в каталог доп. конфигов: сюда
+                                                 # ляжет default.conf (ваш serverBlock).
               readOnly: true
-            - name: config
-              mountPath: /etc/nginx/conf.d
-              readOnly: true
-            - name: cache
-              mountPath: /var/cache/nginx
-            - name: run
-              mountPath: /var/run
-            {{- with .Values.extraVolumeMounts }}
-            {{- toYaml . | nindent 12 }}
+            - name: cache      #   пустой временный том...
+              mountPath: /var/cache/nginx        # ...под кэш/temp nginx — у non-root
+                                                 # нет прав писать в образ, нужен writable path.
+            - name: run        #   ещё emptyDir...
+              mountPath: /var/run                # ...под pid-файл (см. pid /tmp/nginx.pid
+                                                 # и стандартные пути сокета в конфиге).
+            {{- with .Values.extraVolumeMounts }} # Дополнительные монтирования
+            {{- toYaml . | nindent 12 }}          # пользователя (доп. конфиги, сертификаты).
             {{- end }}
-          {{- with .Values.startupProbe }}
-          startupProbe:
-            {{- toYaml . | nindent 12 }}
+          {{- with .Values.startupProbe }}       # Startup-проба (опционально): даёт
+          startupProbe:        # медленному старту запас времени, пока liveness/readiness
+            {{- toYaml . | nindent 12 }}         # ещё не считаются провалами.
           {{- end }}
-          livenessProbe:
+          livenessProbe:       # Liveness: периодический запрос жив ли процесс.
             {{- toYaml .Values.livenessProbe | nindent 12 }}
-          readinessProbe:
+                               # По умолчанию GET /healthz на containerPort; несколько
+                               # подряд неудач -> kubelet ПЕРЕЗАПУСКАЕТ контейнер.
+          readinessProbe:      # Readiness: готов ли под принимать трафик.
             {{- toYaml .Values.readinessProbe | nindent 12 }}
-          resources:
+                               # При неудаче под НЕ убивается — просто исключается из
+                               # endpoints Service (трафик не идёт, ждём выздоровления).
+          resources:           # Запросы/лимиты CPU и памяти.
             {{- toYaml .Values.resources | nindent 12 }}
-          securityContext:
+                               # requests — планировщик подбирает узел с запасом;
+                               # limits — потолок (CPU троттлится, память -> OOMKill).
+                               # Без requests не будет работать HPA по Utilization!
+          securityContext:     # Контекст безопасности КОНТЕЙНЕРА (дополняет pod-level).
             {{- toYaml .Values.securityContext | nindent 12 }}
-      volumes:
-        - name: config
+                               # По умолчанию: запуск от non-root, readOnlyRootFilesystem,
+                               # запрет повышения прав, drop всех Linux capabilities.
+      volumes:                 # Объявление томов пода (монтируются выше).
+        - name: config         #   том с конфигурацией nginx.
           configMap:
-            name: {{ include "nginx.fullname" . }}-config
-        - name: cache
+            name: {{ include "nginx.fullname" . }}-config   # наш ConfigMap из configmap.yaml.
+        - name: cache          #   ephemeral-том для /var/cache/nginx: пустая папка,
+          emptyDir: {}         #   живёт пока жив под. {} = размер не лимитируем.
+        - name: run            #   ephemeral-том для /var/run (pid, сокеты).
           emptyDir: {}
-        - name: run
-          emptyDir: {}
-        {{- with .Values.extraVolumes }}
+        {{- with .Values.extraVolumes }}         # Дополнительные тома пользователя.
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
+      {{- with .Values.nodeSelector }}           # Ставить поды только на узлы с
+      nodeSelector:            # указанными метками (например, node-role=web).
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
+      {{- with .Values.affinity }}               # Гибче nodeSelector: обязательная/
+      affinity:                # предпочтительная анти-аффинность (разнести реплики
+        {{- toYaml . | nindent 8 }}              # по разным узлам/зонам).
       {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
+      {{- with .Values.tolerations }}            # Разрешить становиться на узлы с
+      tolerations:             # tainted (например, master/gpu), куда обычные поды
+        {{- toYaml . | nindent 8 }}              # не попадают.
       {{- end }}
-      {{- with .Values.topologySpreadConstraints }}
-      topologySpreadConstraints:
+      {{- with .Values.topologySpreadConstraints }}  # Растасовать реплики по зонам/узлам
+      topologySpreadConstraints:                 # равномернее, чем affinity (maxSkew).
         {{- toYaml . | nindent 8 }}
       {{- end }}

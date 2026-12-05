@@ -1,183 +1,196 @@
-# Default values for nginx chart.
+# =============================================================================
+# values.yaml — значения чарта по умолчанию. Здесь ВСЁ, что можно настроить
+# без правки шаблонов: количество реплик, образ, порты, сервис, ingress,
+# автоскейлинг, безопасность и т.д. Переопределяются при установке:
+#   helm install nginx ./helm-nginx --set replicaCount=5 -f my-values.yaml
+# Посмотреть итоговые значения: helm get values <release> | helm show values ./helm-nginx
+# =============================================================================
 
-global:
-  imageRegistry: ""   # e.g. registry.example.com (applied to all images)
+global:                        # Глобальные настройки для всех чартов в релизе.
+  imageRegistry: ""            # Зеркало/приватный registry (напр. registry.example.com).
+                               # Если задан — ко всем образам добавляется префикс
+                               # (см. helper nginx.image). Полезно в air-gap кластерах.
 
-nameOverride: ""
-fullnameOverride: ""
+nameOverride: ""               # Заменить короткое имя приложения "nginx" на своё
+                               # (влияет на метку app.kubernetes.io/name). Пусто = имя чарта.
+fullnameOverride: ""           # Полностью задать имена всех ресурсов вручную
+                               # (иначе генерируются как <release>-nginx).
 
-# Extra labels/annotations applied to every resource
-commonLabels: {}
-commonAnnotations: {}
+commonLabels: {}               # Дополнительные метки (labels) для КАЖДОГО ресурса чарта.
+commonAnnotations: {}          # Дополнительные аннотации для каждого ресурса.
 
-image:
-  repository: nginx
-  tag: ""            # defaults to .Chart.AppVersion
-  pullPolicy: IfNotPresent
-  pullSecrets: []    # - name: regcred
+image:                         # Настройки образа NGINX.
+  repository: nginx            #   Имя образа без тега (Docker Hub). Для non-root
+                               #   варианта: nginxinc/nginx-unprivileged (порт 8080).
+  tag: ""                      #   Тег версии. Пусто = берётся appVersion из Chart.yaml.
+  pullPolicy: IfNotPresent     #   Не тянуть образ повторно, если он уже есть на узле.
+  pullSecrets: []              #   Секреты dockerconfigjson для приватных registry:
+                               #   - name: regcred
 
-replicaCount: 2
+replicaCount: 2                # Число подов NGINX (игнорируется, если включён autoscaling).
 
-revisionHistoryLimit: 10
+revisionHistoryLimit: 10       # Сколько старых ReplicaSet хранить (для rollout undo).
 
-strategy:
-  type: RollingUpdate
+strategy:                      # Стратегия обновления Deployment.
+  type: RollingUpdate          #   По одному подменяем поды (без даунтайма).
   rollingUpdate:
-    maxSurge: 1
-    maxUnavailable: 0
+    maxSurge: 1                #   Можно создать на 1 под больше нужного (новый стартует раньше).
+    maxUnavailable: 0          #   Ни один работающий под не удаляется до готовности нового.
 
-containerPort: 80
+containerPort: 80              # Порт, который слушает nginx внутри контейнера.
+                               # Для unprivileged-образа ставьте 8080 (root там не может 80).
 
-# Inline NGINX config. When empty, the chart generates a sensible default
-# (static site + /healthz endpoint). Provide your own via `configMap` or here.
+# serverBlock — содержимое default.conf (виртуальный хост). Прогоняется через
+# шаблонизатор Helm (tpl), поэтому здесь доступны переменные {{ .Values.* }}.
 serverBlock: |
   server {
-    listen       {{ .Values.containerPort }};
-    server_name  _;
+    listen       {{ .Values.containerPort }};   # Слушаем порт из values.
+    server_name  _;                             # "_" = любой Host (дефолтный сервер).
 
-    root  /usr/share/nginx/html;
-    index index.html;
+    root  /usr/share/nginx/html;                # Каталог статики в образе.
+    index index.html;                           # Индексный файл.
 
-    location = /healthz {
-      access_log off;
-      add_header Content-Type text/plain;
-      return 200 "ok\n";
+    location = /healthz {                       # Точка health/liveness/readiness.
+      access_log off;                           #   не засоряем логи проверками.
+      add_header Content-Type text/plain;       #   явный MIME для тела "ok".
+      return 200 "ok\n";                        #   200 = под жив и готов.
     }
 
-    location / {
-      try_files $uri $uri/ =404;
+    location / {                                # Основной обработчик.
+      try_files $uri $uri/ =404;                #   файл -> каталог -> 404.
     }
   }
 
-# Bring your own ConfigMap instead of the chart-managed one (mutually exclusive with serverBlock usage)
-extraVolumes: []
-extraVolumeMounts: []
+extraVolumes: []               # Дополнительные тома в pod (ConfigMap/Secret/NFS...).
+extraVolumeMounts: []          # ...и их монтирования в контейнер.
 
-service:
-  enabled: true
-  type: ClusterIP
-  port: 80
-  targetPort: http
-  nodePort: ""        # only for type: NodePort
-  annotations: {}
-  loadBalancerIP: ""
-  externalIPs: []
+service:                       # Kubernetes Service перед подами nginx.
+  enabled: true                #   Создавать ли Service вообще.
+  type: ClusterIP              #   ClusterIP | NodePort | LoadBalancer.
+  port: 80                     #   Порт сервиса внутри кластера.
+  targetPort: http             #   Куда слать: ИМЯ порта контейнера (надёжнее номера).
+  nodePort: ""                 #   Фиксированный порт на узлах (30000-32767), только NodePort/LB.
+  annotations: {}              #   Аннотации облачному LB (internal, static IP и т.п.).
+  loadBalancerIP: ""           #   Статический внешний IP для типа LoadBalancer.
+  externalIPs: []              #   Прямые внешние IP, ведущие на сервис (bare-metal).
 
-ingress:
-  enabled: false
-  className: nginx     # ingressClassName
-  annotations: {}
-  hosts:
-    - host: nginx.local
+ingress:                       # Внешний HTTP(S)-доступ через Ingress-контроллер.
+  enabled: false               #   По умолчанию выключено (не нужен контроллер для теста).
+  className: nginx             #   ingressClassName: какой контроллер обслуживает.
+  annotations: {}              #   Директивы контроллера/cert-manager.
+  hosts:                       #   Хосты и пути -> наш сервис.
+    - host: nginx.local        #     Домен (должен резолвиться на IP контроллера).
       paths:
-        - path: /
-          pathType: Prefix
-  tls: []
-  #  - secretName: nginx-tls
+        - path: /              #     Префикс пути.
+          pathType: Prefix     #     Prefix | Exact | ImplementationSpecific.
+  tls: []                      #   TLS-сертификаты:
+  #  - secretName: nginx-tls   #     Secret типа kubernetes.io/tls...
   #    hosts:
-  #      - nginx.local
+  #      - nginx.local         #     ...для этих хостов (или выдача cert-manager).
 
-serviceAccount:
-  create: true
-  name: ""
-  annotations: {}
+serviceAccount:                # Отдельная идентичность подов (least privilege).
+  create: true                 #   Создать SA; иначе используется существующий/default.
+  name: ""                     #   Своё имя SA (пусто = <fullname>).
+  annotations: {}              #   Напр. IAM Role для EKS/GKE Workload Identity.
 
-automountServiceAccountToken: false
+automountServiceAccountToken: false  # НЕ монтировать токен API в под (nginx к API не ходит).
 
-podSecurityContext:
-  runAsNonRoot: true
-  runAsUser: 101        # nginx uid in official image
-  runAsGroup: 101
-  fsGroup: 101
+podSecurityContext:            # Безопасность уровня POD (общая для контейнеров).
+  runAsNonRoot: true           #   Запрет запуска от root.
+  runAsUser: 101               #   uid пользователя nginx в официальном образе.
+  runAsGroup: 101              #   gid группы nginx.
+  fsGroup: 101                 #   Группа-владелец смонтированных томов (права на запись).
   seccompProfile:
-    type: RuntimeDefault
+    type: RuntimeDefault       #   Стандартный профиль seccomp (режет опасные syscall).
 
-securityContext:
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: false
+securityContext:               # Безопасность уровня КОНТЕЙНЕРА.
+  allowPrivilegeEscalation: false  # Запрет suid/повышения прав.
+  readOnlyRootFilesystem: false    # true возможно, если добавить emptyDir на /var/cache|run.
   capabilities:
-    drop: ["ALL"]
-  privileged: false
+    drop: ["ALL"]              #   Сбросить все Linux capabilities.
+  privileged: false            #   Никакого привилегированного режима.
 
-resources:
-  requests:
-    cpu: 50m
+resources:                     # Ресурсы контейнера.
+  requests:                    #   Гарантированный минимум (планировщик учитывает;
+    cpu: 50m                   #   от него считает % у HPA).
     memory: 64Mi
-  limits:
+  limits:                      #   Потолок: CPU троттлится, память -> OOMKill.
     cpu: 250m
     memory: 128Mi
 
-autoscaling:
-  enabled: false
-  minReplicas: 2
-  maxReplicas: 10
-  targetCPUUtilizationPercentage: 70
-  targetMemoryUtilizationPercentage: ""
+autoscaling:                   # HorizontalPodAutoscaler (нужен metrics-server).
+  enabled: false               #   Включить автоскейлинг (тогда replicas не фиксируется).
+  minReplicas: 2               #   Нижняя граница реплик.
+  maxReplicas: 10              #   Верхняя граница.
+  targetCPUUtilizationPercentage: 70    # Масштабировать при 70% от requests.cpu.
+  targetMemoryUtilizationPercentage: "" # Аналог для памяти (пусто = не использовать).
 
-podDisruptionBudget:
-  enabled: true
-  minAvailable: 1
-  # maxUnavailable: 1
+podDisruptionBudget:           # Защита от простоя при drain узлов.
+  enabled: true                #   Создавать PDB.
+  minAvailable: 1              #   Минимум подов должен остаться живым.
+  # maxUnavailable: 1          #   Альтернатива: сколько можно потерять (только одно поле!).
 
-livenessProbe:
+livenessProbe:                 # Проверка «процесс жив» (провал -> рестарт контейнера).
+  httpGet:
+    path: /healthz             #   URL проверки (из serverBlock).
+    port: http                 #   Именованный порт контейнера.
+  initialDelaySeconds: 10      #   Ждать 10с после старта перед первой проверкой.
+  periodSeconds: 15            #   Интервал проверок.
+  timeoutSeconds: 3            #   Таймаут одного запроса.
+  failureThreshold: 3          #   Провалов подряд до рестарта.
+
+readinessProbe:                # Проверка «готов принимать трафик» (провал -> вывод из балансировки).
   httpGet:
     path: /healthz
     port: http
-  initialDelaySeconds: 10
-  periodSeconds: 15
-  timeoutSeconds: 3
-  failureThreshold: 3
-
-readinessProbe:
-  httpGet:
-    path: /healthz
-    port: http
-  initialDelaySeconds: 5
+  initialDelaySeconds: 5       #   Readiness стартует раньше liveness — трафик пускаем быстро.
   periodSeconds: 10
   timeoutSeconds: 3
   failureThreshold: 3
 
-startupProbe: {}
+startupProbe: {}               # Для медленного старта: заполните, чтобы отложить
+                               # liveness/readiness до полного запуска (например,
+                               # {httpGet: {path: /healthz, port: http}, failureThreshold: 30, periodSeconds: 5}).
 
-nodeSelector: {}
-tolerations: []
-affinity: {}
-topologySpreadConstraints: []
-#  - maxSkew: 1
+nodeSelector: {}               # Ставить поды только на узлы с этими метками.
+tolerations: []                # Разрешение становиться на tainted-узлы.
+affinity: {}                   # Правила размещения (анти-аффинность реплик по узлам).
+topologySpreadConstraints: []  # Равномерное распределение по зонам/узлам:
+#  - maxSkew: 1               #   допустимый перекос числа подов между топологиями.
 #    topologyKey: kubernetes.io/hostname
-#    whenUnsatisfiable: ScheduleAnyway
+#    whenUnsatisfiable: ScheduleAnyway   # DoNotSchedule = жёсткое требование.
 #    labelSelector:
 #      matchLabels:
 #        app.kubernetes.io/name: nginx
 
-priorityClassName: ""
+priorityClassName: ""          # PriorityClass для вытеснения при нехватке ресурсов.
+hostAliases: []                # Доп. записи в /etc/hosts пода.
 
-hostAliases: []
+podAnnotations: {}             # Аннотации только подам (prometheus.io/scrape и т.п.).
+podLabels: {}                  # Доп. метки только подов.
 
-podAnnotations: {}
-podLabels: {}
+extraEnv: []                   # Переменные окружения контейнера:
+                               # - name: FOO
+                               #   value: bar
+extraEnvFrom: []               # Целые ConfigMap/Secret как env:
+                               # - configMapRef: {name: my-cm}
 
-extraEnv: []
-extraEnvFrom: []
+serviceMonitor:                # Сбор метрик Prometheus Operator'ом.
+  enabled: false               #   Требует CRD monitoring.coreos.com + /metrics в nginx.
+  interval: 30s                #   Частота scrape.
+  labels: {}                   #   Метки для serviceMonitorSelector Prometheus'а.
 
-# Prometheus Operator ServiceMonitor (optional)
-serviceMonitor:
-  enabled: false
-  interval: 30s
-  labels: {}
+networkPolicy:                 # Ограничение входящего трафика на уровне CNI.
+  enabled: false               #   Разрешает ingress только на containerPort.
 
-networkPolicy:
-  enabled: false
-  # ingress from anywhere on the service port; tune as needed
-
-tests:
-  enabled: true
+tests:                         # Pod-хук для `helm test <release>` (проверка связности).
+  enabled: true                #   busybox wget --spider http://<svc>:<port>/healthz.
 
 # persistence: том для статики сайта (/usr/share/nginx/html). По умолчанию выключено —
-# без PVC статика живёт в emptyDir (пропадает при удалении пода); с PVC — постоянный диск.
+# без PVC статика живёт в слое контейнера; приложение остаётся stateless.
 persistence:
-  enabled: false            # создать PersistentVolumeClaim
-  size: 100Mi               # размер PVC при enabled=true
-  storageClass: ""          # "" = StorageClass по умолчанию кластера
-  accessModes: [ReadWriteOnce]  # RWO (облачный диск) | ReadOnlyMany | ReadWriteMany (NFS/Ceph)
-  existingClaim: ""         # использовать существующий PVC вместо создания нового
+  enabled: false               # Создать PersistentVolumeClaim и примонтировать.
+  size: 100Mi                  # Запрашиваемый размер диска.
+  storageClass: ""             # "" = StorageClass по умолчанию кластера.
+  accessModes: [ReadWriteOnce] # RWO | ReadOnlyMany | ReadWriteMany (NFS/Ceph/EFS).
+  existingClaim: ""            # Использовать готовый PVC вместо создания нового.

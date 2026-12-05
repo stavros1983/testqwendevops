@@ -1,32 +1,48 @@
-{{- if .Values.autoscaling.enabled -}}
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: {{ include "nginx.fullname" . }}
+{{/*
+=============================================================================
+hpa.yaml — HorizontalPodAutoscaler: автоматическое горизонтальное
+масштабирование (добавление/удаление реплик пода) по метрикам нагрузки.
+Создаётся только при autoscaling.enabled=true и требует в кластере
+metrics-server (или Prometheus Adapter). Когда HPA включён, поле replicas
+в Deployment намеренно НЕ задаётся (см. deployment.yaml), иначе они спорят.
+=============================================================================
+*/}}
+{{- if .Values.autoscaling.enabled -}}         # Gate: по умолчанию выключено.
+apiVersion: autoscaling/v2                     # Стабильная версия API HPA с
+                                               # поддержкой нескольких метрик и
+                                               # поведения scaleUp/scaleDown (v1 — устарела).
+kind: HorizontalPodAutoscaler                  # Ресурс-автоскейлер.
+metadata:                                      # Метаданные.
+  name: {{ include "nginx.fullname" . }}       # То же имя, что у Deployment — удобно.
   labels:
-    {{- include "nginx.labels" . | nindent 4 }}
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: {{ include "nginx.fullname" . }}
-  minReplicas: {{ .Values.autoscaling.minReplicas }}
-  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
-  metrics:
+    {{- include "nginx.labels" . | nindent 4 }}   # Метки чарта.
+spec:                                          # Правила масштабирования.
+  scaleTargetRef:                              # ЧТО масштабируем.
+    apiVersion: apps/v1                        #   группа/версия цели.
+    kind: Deployment                           #   тип цели (обычно Deployment).
+    name: {{ include "nginx.fullname" . }}      #   точное имя нашего Deployment.
+  minReplicas: {{ .Values.autoscaling.minReplicas }}   # Нижняя граница (напр. 3):
+                                               # столько подов держим даже в простое.
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}   # Верхний потолок (напр. 10):
+                                               # защита от раздувания и счетов за ноды.
+  metrics:                                     # Список триггеров масштабирования.
     {{- if .Values.autoscaling.targetCPUUtilizationPercentage }}
-    - type: Resource
+    - type: Resource                           # Метрика по ресурсу контейнера...
       resource:
-        name: cpu
+        name: cpu                              #   ...CPU.
         target:
-          type: Utilization
+          type: Utilization                    # Процент ОТ requests.cpu (поэтому
+                                               # requests обязаны быть заданы!).
           averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+                                               # Среднее по подам выше этого % -> +реплика.
     {{- end }}
     {{- if .Values.autoscaling.targetMemoryUtilizationPercentage }}
-    - type: Resource
+    - type: Resource                           # Аналогично для памяти...
       resource:
-        name: memory
+        name: memory                           #   ...Utilization считается от requests.memory.
         target:
           type: Utilization
           averageUtilization: {{ .Values.autoscaling.targetMemoryUtilizationPercentage }}
     {{- end }}
+{{- /* Конец условия autoscaling.enabled. */}}
 {{- end }}

@@ -1,19 +1,35 @@
-{{- if .Values.serviceMonitor.enabled -}}
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: {{ include "nginx.fullname" . }}
-  labels:
-    {{- include "nginx.labels" . | nindent 4 }}
-    {{- with .Values.serviceMonitor.labels }}
-    {{- toYaml . | nindent 4 }}
+{{/*
+=============================================================================
+servicemonitor.yaml — ServiceMonitor: ресурс Prometheus Operator (CRD
+monitoring.coreos.com), который говорит Prometheus'у: «автоматически
+собери метрики с нашего Service». Создаётся только при serviceMonitor.enabled=true
+И если в кластере установлен prometheus-operator/kube-prometheus-stack.
+ТРЕБОВАНИЕ: nginx должен отдавать /metrics — стандартный образ нет, нужен
+nginx-prometheus-exporter или сборка с stub_status/prometheus модулем
+(см. values.serverBlock — там уже описан location /healthz, его же можно
+адаптировать под /stub_status -> exporter).
+=============================================================================
+*/}}
+{{- if .Values.serviceMonitor.enabled -}}      # Gate: по умолчанию выключено.
+apiVersion: monitoring.coreos.com/v1           # API-группа CRD Prometheus Operator.
+kind: ServiceMonitor                           # Объект обнаружения scrape-целей.
+metadata:                                      # Метаданные.
+  name: {{ include "nginx.fullname" . }}       # Имя релиза.
+  labels:                                      # ВАЖНО:labels должны совпадать с
+    {{- include "nginx.labels" . | nindent 4 }}   # serviceMonitorSelector Prometheus'а,
+    {{- with .Values.serviceMonitor.labels }}  # иначе объект будет проигнорирован.
+    {{- toYaml . | nindent 4 }}                # Сюда добавляют release: kube-prometheus.
     {{- end }}
-spec:
-  selector:
-    matchLabels:
-      {{- include "nginx.selectorLabels" . | nindent 6 }}
-  endpoints:
-    - port: http
-      path: /metrics
-      interval: {{ .Values.serviceMonitor.interval }}
+spec:                                          # Правила обнаружения и сбора.
+  selector:                                    # Какие Services мониторим —
+    matchLabels:                               # те же selector-метки пода (Service
+      {{- include "nginx.selectorLabels" . | nindent 6 }}   # наследует их из шаблона).
+  endpoints:                                   # Список точек сбора (scrape targets).
+    - port: http                               # Имя порта из Service (не номер) —
+                                               # Prometheus сам резолвит targetPort.
+      path: /metrics                           # Путь, по которому nginx/exporter
+                                               # отдаёт метрики в формате Prometheus.
+      interval: {{ .Values.serviceMonitor.interval }}   # Частота опроса (напр. 30s):
+                                               # чаще -> свежее данные, больше нагрузка.
+{{- /* Конец условия serviceMonitor.enabled */}}
 {{- end }}

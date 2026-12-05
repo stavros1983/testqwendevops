@@ -1,18 +1,41 @@
-apiVersion: v2
-name: nginx
+# =============================================================================
+# Chart.yaml — метаданные Helm-чарта. Helm читает этот файл, чтобы понять,
+# как зовётся чарт, какой он версии и какое приложение разворачивает.
+# =============================================================================
+
+apiVersion: v2                # Формат описания чарта. v2 обязателен для Helm 3
+                              # (v1 — устаревший формат Helm 2).
+
+name: nginx                   # Имя чарта. Используется в helper nginx.fullname,
+                              # в лейблах ресурсов и в командах helm install/upgrade.
+
 description: A production-ready Helm chart for NGINX (stateless web server)
-type: application
-version: 1.0.0
-appVersion: "1.27.3"
-keywords:
-  - nginx
-  - webserver
-  - stateless
-home: https://nginx.org
-sources:
+                              # Краткое описание. Показывается в `helm search repo`
+                              # и на Artifact Hub.
+
+type: application             # Тип чарта: "application" (запускаемое приложение,
+                              # наш случай) или "library" (библиотека шаблонов).
+
+version: 1.0.0                # Версия САМОГО ЧАРТА по семантическому версионированию.
+                              # Растёт при изменении шаблонов/значений по умолчанию.
+
+appVersion: "1.27.3"          # Версия NGINX, ставимого по умолчанию. Подставляется в
+                              # имя образа, если image.tag не задан (см. nginx.image).
+                              # Кавычки обязательны: иначе YAML превратит 1.27 в число 1.2.
+
+keywords:                     # Теги для поиска чарта в реестрах.
+  - nginx                     #   название приложения
+  - webserver                 #   категория
+  - stateless                 #   свойство: работает без дисков и БД
+
+home: https://nginx.org       # Домашняя страница проекта.
+
+sources:                      # Исходный код устанавливаемого приложения.
   - https://github.com/nginx/nginx
-maintainers:
-  - name: sandbox
-    email: dev@example.com
-annotations:
-  category: Infrastructure
+
+maintainers:                  # Мейнтейнеры чарта.
+  - name: sandbox             #   имя/ник
+    email: dev@example.com    #   контактный e-mail
+
+annotations:                  # Аннотации для каталогов чартов.
+  category: Infrastructure    #   категория: инфраструктурный компонент
