@@ -172,3 +172,12 @@ networkPolicy:
 
 tests:
   enabled: true
+
+# persistence: том для статики сайта (/usr/share/nginx/html). По умолчанию выключено —
+# без PVC статика живёт в emptyDir (пропадает при удалении пода); с PVC — постоянный диск.
+persistence:
+  enabled: false            # создать PersistentVolumeClaim
+  size: 100Mi               # размер PVC при enabled=true
+  storageClass: ""          # "" = StorageClass по умолчанию кластера
+  accessModes: [ReadWriteOnce]  # RWO (облачный диск) | ReadOnlyMany | ReadWriteMany (NFS/Ceph)
+  existingClaim: ""         # использовать существующий PVC вместо создания нового
