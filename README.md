@@ -36,6 +36,26 @@ open http://vault.localtest.me
 > ⚠️ После создания своего аккаунта установите `SIGNUPS_ALLOWED=false`,
 > иначе любой сможет зарегистрироваться в вашем хранилище паролей.
 
+## Stateless-вариант: `k8s-stateless/` (traefik/whoami)
+
+Если хочется что-то совсем простое и **stateless** — в `k8s-stateless/` лежит
+готовый деплой [traefik/whoami](https://github.com/traefik/whoami): крошечный Go-сервис,
+который возвращает информацию о запросе (заголовки, метод, имя пода). Идеален для
+экспериментов с балансировкой, HPA, rolling update и ingress-маршрутизацией.
+
+```bash
+kubectl apply -k k8s-stateless/
+kubectl port-forward -n whoami svc/whoami 8080:80
+curl -s localhost:8080 | jq .   # повторите несколько раз — будет меняться "hostname" пода
+```
+
+Что демонстрирует:
+- Deployment + ClusterIP Service (без томов и БД вообще)
+- HorizontalPodAutoscaler по CPU (проверить: `for i in $(seq 1 1000); do curl -s localhost:8080 >/dev/null & done`)
+- PodDisruptionBudget, readiness/liveness probes
+- Hardened securityContext: non-root, `readOnlyRootFilesystem`, dropped capabilities
+- RollingUpdate без даунтайма (`maxUnavailable: 0`)
+
 ## Другие интересные варианты
 
 | Приложение              | Почему интересно                                                          |
