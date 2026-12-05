@@ -1,0 +1,17 @@
+{{- if .Values.tests.enabled -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "nginx.fullname" . }}-test-connection
+  labels:
+    {{- include "nginx.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+spec:
+  restartPolicy: Never
+  containers:
+    - name: wget
+      image: busybox:1.36
+      command: ['wget']
+      args: ['-qO-', '--spider', 'http://{{ include "nginx.fullname" . }}:{{ .Values.service.port }}/healthz']
+{{- end }}
