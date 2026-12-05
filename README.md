@@ -65,3 +65,6 @@ curl -s localhost:8080 | jq .   # повторите несколько раз �
 | **Minecraft Server**    | StatefulSet, headless service, игровые порты — весёлая практика           |
 | **Linkding / Wallabag** | Простой self-hosted bookmark/read-it-later сервис для первого опыта       |
 | **Argo CD**             | GitOps: деплой всего остального через себя                                |
+
+## helm-nginx/
+Полноценный Helm-чарт для NGINX (stateless): Deployment+ConfigMap (nginx.conf и шаблонизированный serverBlock с /healthz), Service, Ingress, HPA, PDB, SA, NetworkPolicy, ServiceMonitor, helm tests. `helm install nginx ./helm-nginx`
